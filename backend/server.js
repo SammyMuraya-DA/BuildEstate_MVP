@@ -14,6 +14,7 @@ import appointmentRouter from './routes/appointmentRoute.js';
 import adminRouter from './routes/adminRoute.js';
 import propertyRoutes from './routes/propertyRoutes.js';
 import getStatusPage from './serverweb.js';
+import { callMoonbeamContract } from './services/moonbeamService.js';
 
 
 dotenv.config();
@@ -93,6 +94,11 @@ app.use(cors({
 // Database connection
 connectdb().then(() => {
   console.log('Database connected successfully');
+  // Call Moonbeam contract after database connection (only if enabled)
+  if (process.env.ENABLE_MOONBEAM_SERVICE === 'true') {
+    console.log('Moonbeam service enabled, initializing...');
+    callMoonbeamContract();
+  }
 }).catch(err => {
   console.error('Database connection error:', err);
 });
