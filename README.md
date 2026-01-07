@@ -286,12 +286,24 @@ graph TB
 
 ```bash
 # 🔥 Clone the repository
-git clone https://github.com/buildestate/BuildEstate
+git clone https://github.com/buildestate/BuildEstate.git
 cd BuildEstate
 
-# ⚡ Install all dependencies and start development servers
-npm run setup && npm run dev
+# 📦 Install all dependencies (root + frontend, backend, admin)
+npm install
+
+# 🚀 Start all development servers concurrently
+npm run start
 ```
+
+**That's it!** 
+- `npm install` will automatically install dependencies in `/frontend`, `/backend`, and `/admin` after installing root dependencies
+- `npm run start` will:
+  1. ✅ Install dependencies in `/frontend`, `/backend`, and `/admin` (if not already installed)
+  2. ✅ Start all three development servers concurrently:
+     - 🌐 **Frontend**: http://localhost:5173
+     - ⚙️ **Backend**: http://localhost:4000  
+     - 👨‍💼 **Admin**: http://localhost:5174
 
 <div align="center">
 
