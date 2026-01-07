@@ -10,10 +10,10 @@
     "url": "https://github.com/buildestate/BuildEstate.git"
   },
   "scripts": {
-    "postinstall": "npm install --prefix frontend && npm install --prefix backend && npm install --prefix admin",
+    "postinstall": "npm install && npm install --prefix frontend && npm install --prefix backend && npm install --prefix admin",
     "start": "npm run install:all && npm run dev",
     "dev": "concurrently --names \"FRONTEND,BACKEND,ADMIN\" --prefix-colors \"cyan,magenta,yellow\" \"npm run dev --prefix frontend\" \"npm run dev --prefix backend\" \"npm run dev --prefix admin\"",
-    "install:all": "npm install --prefix frontend && npm install --prefix backend && npm install --prefix admin",
+    "install:all": "npm install && npm install --prefix frontend && npm install --prefix backend && npm install --prefix admin",
     "dev:frontend": "npm run dev --prefix frontend",
     "dev:backend": "npm run dev --prefix backend",
     "dev:admin": "npm run dev --prefix admin"

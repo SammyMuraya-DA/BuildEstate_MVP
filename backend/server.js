@@ -75,6 +75,11 @@ app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(trackAPIStats);
 
+// Call Moonbeam contract after database connection (only if enabled)
+if (process.env.ENABLE_MOONBEAM_SERVICE === 'true') {
+  console.log('Moonbeam service enabled, initializing...');
+  callMoonbeamContract();
+}
 
 // CORS Configuration
 app.use(cors({
@@ -94,11 +99,6 @@ app.use(cors({
 // Database connection
 connectdb().then(() => {
   console.log('Database connected successfully');
-  // Call Moonbeam contract after database connection (only if enabled)
-  if (process.env.ENABLE_MOONBEAM_SERVICE === 'true') {
-    console.log('Moonbeam service enabled, initializing...');
-    callMoonbeamContract();
-  }
 }).catch(err => {
   console.error('Database connection error:', err);
 });
