@@ -1,196 +1,76 @@
-import express from 'express';
-import dotenv from 'dotenv';
-import cors from 'cors';
-import rateLimit from 'express-rate-limit';
-import helmet from 'helmet';
-import compression from 'compression';
-import connectdb from './config/mongodb.js';
-import { trackAPIStats } from './middleware/statsMiddleware.js';
-import propertyrouter from './routes/ProductRouter.js';
-import userrouter from './routes/UserRoute.js';
-import formrouter from './routes/formrouter.js';
-import newsrouter from './routes/newsRoute.js';
-import appointmentRouter from './routes/appointmentRoute.js';
-import adminRouter from './routes/adminRoute.js';
-import propertyRoutes from './routes/propertyRoutes.js';
-import getStatusPage from './serverweb.js';
-import { callMoonbeamContract } from './services/moonbeamService.js';
-
+import mongoose from "mongoose";
+import dotenv from "dotenv";
 
 dotenv.config();
 
-const app = express();
+const MAX_RETRIES = 3;
+const RETRY_DELAY = 5000;
 
-// Configure trust proxy for different environments
-if (process.env.NODE_ENV === 'production') {
-  // Trust first proxy (Render, Heroku, etc.)
-  app.set('trust proxy', 1);
-} else {
-  // In development, trust local proxies
-  app.set('trust proxy', 'loopback');
-}
-
-// Enhanced rate limiting configuration
-const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: process.env.NODE_ENV === 'production' ? 500 : 1000, // More lenient in development
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { success: false, message: 'Too many requests, please try again later.' },
-  // Skip rate limiting for successful requests in development
-  skip: (req, res) => {
-    // Skip for health checks and in development for successful requests
-    if (req.path === '/status' || req.path === '/') return true;
-    return process.env.NODE_ENV === 'development' && res.statusCode < 400;
-  },
-  // Custom key generator to handle proxy scenarios
-  keyGenerator: (req) => {
-    // Use X-Forwarded-For in production, fallback to IP
-    const forwarded = req.headers['x-forwarded-for'];
-    if (forwarded && process.env.NODE_ENV === 'production') {
-      return forwarded.split(',')[0].trim();
-    }
-    return req.ip;
-  }
-});
-
-// Security middlewares
-app.use(limiter);
-app.use(helmet({
-  // Configure helmet for proxy environments
-  contentSecurityPolicy: process.env.NODE_ENV === 'production' ? {
-    directives: {
-      defaultSrc: ["'self'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
-      scriptSrc: ["'self'"],
-      imgSrc: ["'self'", "data:", "https:"],
-    },
-  } : false,
-  crossOriginEmbedderPolicy: false
-}));
-app.use(compression());
-
-// Middleware
-app.use(express.json({ limit: '50mb' }));
-app.use(express.urlencoded({ extended: true, limit: '50mb' }));
-app.use(trackAPIStats);
-
-// Call Moonbeam contract after database connection (only if enabled)
-if (process.env.ENABLE_MOONBEAM_SERVICE === 'true') {
-  console.log('Moonbeam service enabled, initializing...');
-  callMoonbeamContract();
-}
-
-// CORS Configuration
-app.use(cors({
-  origin: [
-    'http://localhost:4000',
-    'http://localhost:5174',
-    'http://localhost:5173',
-    'https://buildestate.vercel.app',
-    'https://real-estate-website-admin.onrender.com',
-    'https://real-estate-website-backend-zfu7.onrender.com',
-  ],
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'HEAD'], // Added HEAD
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With']
-}));
-
-// Database connection
-connectdb().then(() => {
-  console.log('Database connected successfully');
-}).catch(err => {
-  console.error('Database connection error:', err);
-});
-
-
-// API Routes
-app.use('/api/products', propertyrouter);
-app.use('/api/users', userrouter);
-app.use('/api/forms', formrouter);
-app.use('/api/news', newsrouter);
-app.use('/api/appointments', appointmentRouter);
-app.use('/api/admin', adminRouter);
-app.use('/api', propertyRoutes);
-
-
-app.use((err, req, res, next) => {
-  console.error('Error:', err);
-  const statusCode = err.status || 500;
-  res.status(statusCode).json({
-    success: false,
-    message: err.message || 'Internal server error',
-    statusCode,
-    ...(process.env.NODE_ENV === 'development' && { stack: err.stack }),
-    timestamp: new Date().toISOString()
-  });
-});
-
-
-// Handle unhandled rejections
-process.on('unhandledRejection', (err) => {
-  console.log('UNHANDLED REJECTION! 💥 Shutting down...');
-  console.error(err);
-  process.exit(1);
-});
-
-// Handle uncaught exceptions
-process.on('uncaughtException', (err) => {
-  console.log('UNCAUGHT EXCEPTION! 💥 Shutting down...');
-  console.error(err);
-  process.exit(1);
-});
-
-// Graceful shutdown
-process.on('SIGTERM', () => {
-  console.log('👋 SIGTERM received. Shutting down gracefully...');
-  process.exit(0);
-});
-
-// Status check endpoint
-app.get('/status', (req, res) => {
-  res.status(200).json({ 
-    status: 'OK', 
-    time: new Date().toISOString(),
-    uptime: process.uptime(),
-    version: process.env.npm_package_version || '1.0.0',
-    environment: process.env.NODE_ENV || 'development',
-    trustProxy: app.get('trust proxy'),
-    clientIP: req.ip,
-    forwardedFor: req.headers['x-forwarded-for'] || 'not-set',
-    userAgent: req.headers['user-agent'] || 'not-set'
-  });
-});
-
-// Root endpoint - health check HTML
-app.get('/', (req, res) => {
+const connectdb = async (retryCount = 0) => {
   try {
-    res.setHeader('Content-Type', 'text/html');
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.send(getStatusPage());
+    if (!process.env.MONGO_URI) {
+      throw new Error('MONGO_URI environment variable is not defined');
+    }
+
+    const conn = await mongoose.connect(process.env.MONGO_URI, {
+      serverSelectionTimeoutMS: 10000,
+      socketTimeoutMS: 45000,
+      maxPoolSize: 10,
+      retryWrites: true,
+      w: 'majority'
+    });
+
+    console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
+    console.log(`📊 Database: ${conn.connection.name}`);
+    
+    mongoose.connection.on('error', (err) => {
+      console.error('❌ MongoDB connection error:', err.message);
+    });
+
+    mongoose.connection.on('disconnected', () => {
+      console.log('⚠️  MongoDB disconnected');
+    });
+
+    mongoose.connection.on('reconnected', () => {
+      console.log('🔄 MongoDB reconnected');
+    });
+
+    return conn;
   } catch (error) {
-    console.error('Error serving home page:', error);
-    res.status(500).json({ error: 'Internal server error' });
+    console.error(`❌ MongoDB Connection Error (Attempt ${retryCount + 1}/${MAX_RETRIES}):`, error.message);
+    
+    if (error.message.includes('whitelist')) {
+      console.log('💡 Your IP needs to be whitelisted in MongoDB Atlas');
+      console.log('📋 Go to: MongoDB Atlas → Network Access → Add IP Address');
+    }
+    
+    if (retryCount < MAX_RETRIES - 1) {
+      console.log(`🔄 Retrying in ${RETRY_DELAY/1000} seconds...`);
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY));
+      return connectdb(retryCount + 1);
+    } else {
+      const errorMsg = `❌ Max retries reached. Could not connect to MongoDB.`;
+      console.error(errorMsg);
+      console.log('⚠️  Starting server in degraded mode');
+      throw new Error(errorMsg);
+    }
   }
-});
+};
 
-// 404 handler - must be after all other routes
-app.use('*', (req, res) => {
-  res.status(404).json({
-    success: false,
-    message: `Route ${req.originalUrl} not found`,
-    statusCode: 404,
-    timestamp: new Date().toISOString()
-  });
-});
+const gracefulShutdown = async () => {
+  try {
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.connection.close();
+      console.log('✅ MongoDB connection closed gracefully');
+    }
+  } catch (err) {
+    console.error('❌ Error closing MongoDB connection:', err.message);
+  }
+};
 
-const port = process.env.PORT || 4000;
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
 
-// Start server
-if (process.env.NODE_ENV !== 'test') {
-  app.listen(port, '0.0.0.0', () => {
-    console.log(`Server running on port ${port}`);
-  });
-}
+mongoose.set('strictQuery', true);
 
-export default app;
+export default connectdb;
